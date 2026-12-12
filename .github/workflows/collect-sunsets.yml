@@ -29,12 +29,12 @@ jobs:
 
       - name: Run sunset collector
         env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          KLICE: ${{ secrets.KLICE }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           FORCE_COLLECT: ${{ inputs.force }}
         run: |
           if [ "${{ inputs.force }}" = "true" ]; then
-            node collect-sunsets.mjs --force
+            node scripts/collect-sunsets.mjs --force
           else
-            node collect-sunsets.mjs
+            node scripts/collect-sunsets.mjs
           fi
