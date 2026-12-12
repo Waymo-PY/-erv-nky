@@ -127,17 +127,43 @@ const BLOCKED_CAM_IDS = new Set([
 ]);
 
 const TARGET_SPOTS = [
+  // Východní Čechy a Krkonoše
   { name: 'Hradec Králové', lat: 50.2104, lon: 15.8252 },
   { name: 'Kunětická hora', lat: 50.0803, lon: 15.8128 },
   { name: 'Jaroměř', lat: 50.3556, lon: 15.9193 },
   { name: 'Hořice', lat: 50.3661, lon: 15.6319 },
   { name: 'Černá hora', lat: 50.6525, lon: 15.7419 },
+  { name: 'Špindlerův Mlýn', lat: 50.7261, lon: 15.6078 },
+
+  // Severní Čechy
   { name: 'Ještěd', lat: 50.7327, lon: 14.9848 },
-  { name: 'Praděd', lat: 50.0831, lon: 17.2311 },
-  { name: 'Lysá hora', lat: 49.5458, lon: 18.4472 },
-  { name: 'Lipno', lat: 48.6411, lon: 14.2286 },
+  { name: 'Děčín / Sněžník', lat: 50.7821, lon: 14.2148 },
+  { name: 'Klínovec', lat: 50.3958, lon: 12.9681 },
+
+  // Střední Čechy a Praha
   { name: 'Praha', lat: 50.0835, lon: 14.3951 },
+  { name: 'Karlštejn / Beroun', lat: 49.9403, lon: 14.1881 },
+  { name: 'Mladá Boleslav', lat: 50.4113, lon: 14.9032 },
+  { name: 'Kutná Hora', lat: 49.9484, lon: 15.2682 },
+
+  // Západní a jihozápadní Čechy
+  { name: 'Plzeň', lat: 49.7384, lon: 13.3736 },
+  { name: 'Cheb', lat: 50.0796, lon: 12.3739 },
+  { name: 'Lipno', lat: 48.6411, lon: 14.2286 },
+  { name: 'České Budějovice', lat: 48.9745, lon: 14.4743 },
+  { name: 'Tábor', lat: 49.4144, lon: 14.6578 },
+
+  // Vysočina a jižní Morava
+  { name: 'Jihlava', lat: 49.3961, lon: 15.5912 },
+  { name: 'Brno', lat: 49.1951, lon: 16.6068 },
   { name: 'Pálava', lat: 48.8672, lon: 16.6358 },
+  { name: 'Znojmo', lat: 48.8555, lon: 16.0488 },
+
+  // Střední a severní Morava + Slezsko
+  { name: 'Olomouc', lat: 49.5938, lon: 17.2509 },
+  { name: 'Praděd', lat: 50.0831, lon: 17.2311 },
+  { name: 'Ostrava', lat: 49.8209, lon: 18.2625 },
+  { name: 'Lysá hora', lat: 49.5458, lon: 18.4472 },
 ];
 
 const locationCache = new Map();
@@ -570,7 +596,9 @@ async function fetchNearbyWindyWebcam(lat, lon) {
   );
   if (!withPreview.length) return null;
 
-  const filtered = withPreview.filter((w) => !isUnwantedWebcam(w));
+  const filtered = withPreview.filter(
+    (w) => !isUnwantedWebcam(w) && Boolean(extractDirectionLabel(w))
+  );
   if (!filtered.length) return null;
 
   filtered.sort((a, b) => scoreWestFacingWebcam(b) - scoreWestFacingWebcam(a));
@@ -804,7 +832,7 @@ async function run() {
     try {
       const cam = await fetchNearbyWindyWebcam(spot.lat, spot.lon);
       if (!cam) {
-        console.log(`- ${spot.name}: žádná vhodná kamera v okolí (nevhodné/zablokované přeskočeno)`);
+        console.log(`- ${spot.name}: žádná vhodná kamera Z/SZ/JZ v okolí`);
         continue;
       }
 
