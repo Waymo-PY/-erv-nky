@@ -21,7 +21,7 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function fetchWithTimeout(url, options = {}, timeoutMs = 6000) {
+async function fetchWithTimeout(url, options = {}, timeoutMs = 12000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -267,7 +267,7 @@ async function getGeminiCandidateQueue() {
       [['key', GEMINI_API_KEY]]
     );
 
-    const res = await fetchWithTimeout(listUrl, {}, 6000);
+    const res = await fetchWithTimeout(listUrl, {}, 12000);
     if (res.ok) {
       const data = await res.json();
       const available = (data.models || [])
@@ -322,7 +322,7 @@ async function isNearSunsetInCzechia() {
     ]
   );
 
-  const res = await fetchWithTimeout(url, {}, 7000);
+  const res = await fetchWithTimeout(url, {}, 12000);
   if (!res.ok) return true;
   const data = await res.json();
 
@@ -478,7 +478,7 @@ async function analyzeSunsetWithAI(imageBuffer, placeName, weather) {
             },
           }),
         },
-        15000
+        18000
       );
 
       if (!res.ok) {
@@ -557,7 +557,7 @@ async function fetchNearbyWindyWebcam(lat, lon) {
   const res = await fetchWithTimeout(
     endpoint,
     { headers: { 'x-windy-api-key': WINDY_API_KEY } },
-    8000
+    12000
   );
 
   if (!res.ok) {
@@ -642,7 +642,7 @@ async function resolveWebcamPlace(cam, spot) {
       const res = await fetchWithTimeout(
         geoUrl,
         { headers: { 'User-Agent': 'SunsetPredikceCollector/1.0' } },
-        3500
+        8000
       );
 
       if (res.ok) {
@@ -692,7 +692,7 @@ async function fetchCurrentWeather(lat, lon) {
     ]
   );
 
-  const res = await fetchWithTimeout(endpoint, {}, 7000);
+  const res = await fetchWithTimeout(endpoint, {}, 12000);
   if (!res.ok) throw new Error('Chyba Open-Meteo');
   const data = await res.json();
   const c = data.current || {};
@@ -720,7 +720,7 @@ async function uploadImageToSupabase(buffer, fileName) {
       },
       body: buffer,
     },
-    10000
+    12000
   );
 
   if (!res.ok) {
@@ -745,7 +745,7 @@ async function insertCaptureRow(row) {
       headers,
       body: JSON.stringify(row),
     },
-    8000
+    12000
   );
 
   if (res.ok) return;
@@ -760,7 +760,7 @@ async function insertCaptureRow(row) {
         headers,
         body: JSON.stringify(rowWithoutVis),
       },
-      8000
+      12000
     );
     if (retryRes.ok) return;
     throw new Error(
@@ -813,7 +813,7 @@ async function run() {
       ).trim();
       if (!imageUrl || !imageUrl.startsWith('http')) continue;
 
-      const imgRes = await fetchWithTimeout(imageUrl, {}, 8000);
+      const imgRes = await fetchWithTimeout(imageUrl, {}, 12000);
       const arrayBuf = await imgRes.arrayBuffer();
       const buffer = Buffer.from(arrayBuf);
 
