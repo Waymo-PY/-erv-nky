@@ -178,6 +178,12 @@ function stripDiacritics(str) {
     .trim();
 }
 
+function getBestCamImageUrl(cam) {
+  const current = cam?.images?.current;
+  if (!current || typeof current !== 'object') return '';
+  return String(current.full || current.preview || '').trim();
+}
+
 function isUnwantedWebcam(cam) {
   const camId = String(cam?.webcamId || '').trim();
   if (camId && BLOCKED_CAM_IDS.has(camId)) {
@@ -209,7 +215,7 @@ function isUnwantedWebcam(cam) {
 function scoreWestFacingWebcam(cam) {
   let score = 0;
   if (cam.status === 'active') score += 50;
-  if (cam.images && cam.images.current && cam.images.current.preview) {
+  if (getBestCamImageUrl(cam)) {
     score += 30;
   }
 
@@ -591,12 +597,12 @@ async function fetchNearbyWindyWebcam(lat, lon) {
   }
 
   const data = await res.json();
-  const withPreview = (data.webcams || []).filter(
-    (w) => w.images && w.images.current && w.images.current.preview
+  const withImage = (data.webcams || []).filter((w) =>
+    Boolean(getBestCamImageUrl(w))
   );
-  if (!withPreview.length) return null;
+  if (!withImage.length) return null;
 
-  const filtered = withPreview.filter(
+  const filtered = withImage.filter(
     (w) => !isUnwantedWebcam(w) && Boolean(extractDirectionLabel(w))
   );
   if (!filtered.length) return null;
@@ -748,7 +754,7 @@ async function uploadImageToSupabase(buffer, fileName) {
       },
       body: buffer,
     },
-    12000
+    18000
   );
 
   if (!res.ok) {
@@ -836,12 +842,13 @@ async function run() {
         continue;
       }
 
-      const imageUrl = String(
-        (cam.images && cam.images.current && cam.images.current.preview) || ''
-      ).trim();
+      const imageUrl = getBestCamImageUrl(cam);
       if (!imageUrl || !imageUrl.startsWith('http')) continue;
 
-      const imgRes = await fetchWithTimeout(imageUrl, {}, 12000);
+      const imgRes = await fetchWithTimeout(imageUrl, {}, 18000);
+      if (!imgRes.ok) {
+        throw new Error(`Nepodařilo se stáhnout snímek (${imgRes.status})`);
+      }
       const arrayBuf = await imgRes.arrayBuffer();
       const buffer = Buffer.from(arrayBuf);
 
