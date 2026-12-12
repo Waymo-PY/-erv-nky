@@ -66,33 +66,38 @@ function resolveSecrets() {
   const combined = (process.env.KLICE || '').trim();
 
   if (combined) {
-    const lines = combined
+    const tokens = combined
       .split(/\r?\n/)
-      .map((l) => l.replace(/^\uFEFF/, '').trim())
+      .flatMap((line) => line.split(/[;\s]+/))
+      .map((t) => t.replace(/^\uFEFF/, '').trim().replace(/^["']|["']$/g, ''))
       .filter(Boolean);
 
-    for (const line of lines) {
-      if (line.startsWith('WINDY_API_KEY=')) {
-        windyKey = windyKey || line.slice('WINDY_API_KEY='.length).trim();
-      } else if (line.startsWith('SUPABASE_SECRET_KEY=')) {
+    for (const token of tokens) {
+      if (token.startsWith('WINDY_API_KEY=')) {
+        windyKey = windyKey || token.slice('WINDY_API_KEY='.length).trim();
+      } else if (token.startsWith('SUPABASE_SECRET_KEY=')) {
         supabaseSecret =
-          supabaseSecret || line.slice('SUPABASE_SECRET_KEY='.length).trim();
-      } else if (line.startsWith('GEMINI_API_KEY=')) {
-        geminiKey = geminiKey || line.slice('GEMINI_API_KEY='.length).trim();
-      } else if (!geminiKey && line.startsWith('AIza')) {
-        geminiKey = line;
+          supabaseSecret || token.slice('SUPABASE_SECRET_KEY='.length).trim();
+      } else if (token.startsWith('GEMINI_API_KEY=')) {
+        geminiKey = geminiKey || token.slice('GEMINI_API_KEY='.length).trim();
       } else if (
-        !windyKey &&
-        /^[A-Za-z0-9]{20,64}$/.test(line) &&
-        !line.startsWith('sb_') &&
-        !line.startsWith('AIza')
+        !geminiKey &&
+        (token.startsWith('AIza') || token.startsWith('AQ.'))
       ) {
-        windyKey = line;
+        geminiKey = token;
       } else if (
         !supabaseSecret &&
-        (line.startsWith('sb_secret_') || line.startsWith('eyJ'))
+        (token.startsWith('sb_secret_') || token.startsWith('eyJ'))
       ) {
-        supabaseSecret = line;
+        supabaseSecret = token;
+      } else if (
+        !windyKey &&
+        /^[A-Za-z0-9_-]{20,80}$/.test(token) &&
+        !token.startsWith('sb_') &&
+        !token.startsWith('AIza') &&
+        !token.startsWith('AQ.')
+      ) {
+        windyKey = token;
       }
     }
   }
