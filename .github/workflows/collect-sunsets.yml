@@ -16,14 +16,13 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
 
       - name: Install dependencies
-        run: npm ci
+        run: npm install
 
       - name: Run sunset collector
         env:
           SUPABASE_URL: https://njasbhbdktbkwzxsluqn.supabase.co
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           WINDY_API_KEY: ${{ secrets.WINDY_API_KEY }}
-        run: node scripts/collect-sunsets.mjs
+        run: node collect-sunsets.mjs
