@@ -34,7 +34,7 @@ jobs:
           FORCE_COLLECT: ${{ inputs.force }}
         run: |
           if [ "${{ inputs.force }}" = "true" ]; then
-            node scripts/collect-sunsets.mjs --force
+            node collect-sunsets.mjs --force
           else
-            node scripts/collect-sunsets.mjs
+            node collect-sunsets.mjs
           fi
