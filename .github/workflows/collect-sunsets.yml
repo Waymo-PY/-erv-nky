@@ -2,8 +2,15 @@ name: Collect Sunset Webcams
 
 on:
   schedule:
-    - cron: '30 14,15,16,17,18,19 * * *'
+    # Každých 10 minut mezi 13:00 a 20:50 UTC (pokryje západ slunce v ČR v zimě i v létě)
+    - cron: '*/10 13-20 * * *'
   workflow_dispatch:
+    inputs:
+      force:
+        description: 'Vynutit stažení i mimo čas západu slunce'
+        required: false
+        default: false
+        type: boolean
 
 jobs:
   collect:
@@ -18,11 +25,16 @@ jobs:
           node-version: '22'
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
 
       - name: Run sunset collector
         env:
-          SUPABASE_URL: https://njasbhbdktbkwzxsluqn.supabase.co
-          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
-          WINDY_API_KEY: ${{ secrets.WINDY_API_KEY }}
-        run: node collect-sunsets.mjs
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          FORCE_COLLECT: ${{ inputs.force }}
+        run: |
+          if [ "${{ inputs.force }}" = "true" ]; then
+            node collect-sunsets.mjs --force
+          else
+            node collect-sunsets.mjs
+          fi
