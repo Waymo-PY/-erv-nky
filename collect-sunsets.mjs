@@ -150,7 +150,7 @@ function stripDiacritics(str) {
 function isUnwantedWebcam(cam) {
   const camId = String(cam?.webcamId || '').trim();
   if (camId && BLOCKED_CAM_IDS.has(camId)) {
-    return 'na čiernej listine (BLOCKED_CAM_IDS)';
+    return 'na černé listině (BLOCKED_CAM_IDS)';
   }
 
   const text = [
@@ -285,7 +285,7 @@ async function getGeminiCandidateQueue() {
       }
     }
   } catch {
-    // Fallback na štandardný zoznam
+    // Fallback na výchozí seznam
   }
 
   for (const fallbackModel of ['gemini-2.0-flash', 'gemini-2.0-flash-lite', 'gemini-1.5-flash']) {
@@ -301,7 +301,7 @@ async function getGeminiCandidateQueue() {
 
 async function isNearSunsetInCzechia() {
   if (FORCE_RUN) {
-    console.log('Spustené s --force: preskakujem kontrolu času západu.');
+    console.log('Spuštěno s --force: přeskakuji kontrolu času západu.');
     return true;
   }
 
@@ -338,9 +338,9 @@ async function isNearSunsetInCzechia() {
 
   const pad = (n) => String(n).padStart(2, '0');
   console.log(
-    `Západ v ČR: ${pad(sunH)}:${pad(sunM)}, aktuálne v ČR: ${pad(
+    `Západ v ČR: ${pad(sunH)}:${pad(sunM)}, aktuálně v ČR: ${pad(
       nowPrague.getHours()
-    )}:${pad(nowPrague.getMinutes())} (rozdiel ${diff} min).`
+    )}:${pad(nowPrague.getMinutes())} (rozdíl ${diff} min).`
   );
 
   return inWindow;
@@ -652,7 +652,7 @@ async function resolveWebcamPlace(cam, spot) {
           '';
       }
     } catch {
-      // Záložne zostane prázdne
+      // Záložně zůstane prázdné
     }
   }
 
@@ -688,7 +688,7 @@ async function fetchCurrentWeather(lat, lon) {
   );
 
   const res = await fetchWithTimeout(endpoint, {}, 7000);
-  if (!res.ok) throw new Error('Open-Meteo chyba');
+  if (!res.ok) throw new Error('Chyba Open-Meteo');
   const data = await res.json();
   const c = data.current || {};
 
@@ -719,7 +719,7 @@ async function uploadImageToSupabase(buffer, fileName) {
   );
 
   if (!res.ok) {
-    throw new Error(`Supabase Storage chyba (${res.status}): ${await res.text()}`);
+    throw new Error(`Chyba Supabase Storage (${res.status}): ${await res.text()}`);
   }
 
   return `${SUPABASE_URL}/storage/v1/object/public/webcam-shots/${fileName}`;
@@ -759,39 +759,39 @@ async function insertCaptureRow(row) {
     );
     if (retryRes.ok) return;
     throw new Error(
-      `Supabase DB insert chyba (${retryRes.status}): ${await retryRes.text()}`
+      `Chyba zápisu do Supabase DB (${retryRes.status}): ${await retryRes.text()}`
     );
   }
 
-  throw new Error(`Supabase DB insert chyba (${res.status}): ${errText}`);
+  throw new Error(`Chyba zápisu do Supabase DB (${res.status}): ${errText}`);
 }
 
 async function run() {
   const candidates = await getGeminiCandidateQueue();
   console.log(
-    `Spúšťam zber webkamier pre Červánky (${
+    `Spouštím sběr webkamer pro Červánky (${
       candidates.length > 0
         ? `Gemini Vision kandidáti: ${candidates.slice(0, 3).join(', ')}`
-        : 'lokálna analýza obrazu'
+        : 'lokální analýza obrazu'
     })...`
   );
 
   if (!WINDY_API_KEY) {
     console.error(
-      'Chýba WINDY_API_KEY (alebo v KLICE). Nastav ho do .env, klice.env alebo premenných prostredia.'
+      'Chybí WINDY_API_KEY (nebo v KLICE). Nastav ho do .env, klice.env nebo proměnných prostředí.'
     );
     process.exit(1);
   }
   if (!SUPABASE_SECRET_KEY) {
     console.error(
-      'Chýba SUPABASE_SECRET_KEY (alebo v KLICE). Nastav ho do .env, klice.env alebo premenných prostredia.'
+      'Chybí SUPABASE_SECRET_KEY (nebo v KLICE). Nastav ho do .env, klice.env nebo proměnných prostředí.'
     );
     process.exit(1);
   }
 
   const shouldCollect = await isNearSunsetInCzechia();
   if (!shouldCollect) {
-    console.log('Teraz nie je čas západu slunce (použi --force pre vynútený beh).');
+    console.log('Teď není čas západu slunce (použij --force pro vynucený běh).');
     return;
   }
 
@@ -799,7 +799,7 @@ async function run() {
     try {
       const cam = await fetchNearbyWindyWebcam(spot.lat, spot.lon);
       if (!cam) {
-        console.log(`- ${spot.name}: žiadna vhodná kamera v okolí (nevhodné/zablokované preskočené)`);
+        console.log(`- ${spot.name}: žádná vhodná kamera v okolí (nevhodné/zablokované přeskočeno)`);
         continue;
       }
 
@@ -823,7 +823,7 @@ async function run() {
       const analysis = await analyzeSunsetWithAI(buffer, placeName, weather);
 
       if (analysis.category === 'výpadek') {
-        console.log(`- ${placeName}: vyhodnotené ako výpadek/nevhodné, preskakujem uloženie`);
+        console.log(`- ${placeName}: vyhodnoceno jako výpadek/nevhodné, přeskakuji uložení`);
         continue;
       }
 
