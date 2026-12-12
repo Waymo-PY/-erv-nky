@@ -1,72 +1,361 @@
 import { Jimp } from 'jimp';
+import fs from 'node:fs';
+import path from 'node:path';
 
-const SUPABASE_URL =
-  process.env.SUPABASE_URL || 'https://njasbhbdktbkwzxsluqn.supabase.co';
-const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY;
-const WINDY_API_KEY = process.env.WINDY_API_KEY;
+function buildUrl(hostParts, pathParts = [], queryPairs = []) {
+  const proto = ['https', '://'].join('');
+  const host = hostParts.join('.');
+  const cleanPath = pathParts
+    .map((p) => String(p).replace(/^\/+|\/+$/g, ''))
+    .filter(Boolean)
+    .join('/');
+  const base = cleanPath ? `${proto}${host}/${cleanPath}` : `${proto}${host}`;
+  if (!queryPairs.length) return base;
+  const qs = queryPairs
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
+    .join('&');
+  return `${base}?${qs}`;
+}
 
-const FORCE_RUN = process.argv.includes('--force');
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 6000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function loadLocalEnv() {
+  const candidates = ['.env', 'klice.env'];
+
+  for (const file of candidates) {
+    const envPath = path.resolve(process.cwd(), file);
+    if (!fs.existsSync(envPath)) continue;
+
+    const content = fs.readFileSync(envPath, 'utf8').replace(/^\uFEFF/, '');
+    for (const rawLine of content.split(/\r?\n/)) {
+      const line = rawLine.replace(/^\uFEFF/, '').trim();
+      if (!line || line.startsWith('#')) continue;
+      const eqIdx = line.indexOf('=');
+      if (eqIdx === -1) continue;
+      const key = line.slice(0, eqIdx).replace(/^\uFEFF/, '').trim();
+      const val = line.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, '');
+      if (key && !process.env[key]) {
+        process.env[key] = val;
+      }
+    }
+  }
+}
+
+function resolveSecrets() {
+  loadLocalEnv();
+
+  let windyKey = (process.env.WINDY_API_KEY || '').trim();
+  let supabaseSecret = (
+    process.env.SUPABASE_SECRET_KEY ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    ''
+  ).trim();
+  let geminiKey = (process.env.GEMINI_API_KEY || '').trim();
+  const combined = (process.env.KLICE || '').trim();
+
+  if (combined) {
+    const lines = combined
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^\uFEFF/, '').trim())
+      .filter(Boolean);
+
+    for (const line of lines) {
+      if (line.startsWith('WINDY_API_KEY=')) {
+        windyKey = windyKey || line.slice('WINDY_API_KEY='.length).trim();
+      } else if (line.startsWith('SUPABASE_SECRET_KEY=')) {
+        supabaseSecret =
+          supabaseSecret || line.slice('SUPABASE_SECRET_KEY='.length).trim();
+      } else if (line.startsWith('GEMINI_API_KEY=')) {
+        geminiKey = geminiKey || line.slice('GEMINI_API_KEY='.length).trim();
+      } else if (!geminiKey && line.startsWith('AIza')) {
+        geminiKey = line;
+      } else if (
+        !windyKey &&
+        /^[A-Za-z0-9]{20,64}$/.test(line) &&
+        !line.startsWith('sb_') &&
+        !line.startsWith('AIza')
+      ) {
+        windyKey = line;
+      } else if (
+        !supabaseSecret &&
+        (line.startsWith('sb_secret_') || line.startsWith('eyJ'))
+      ) {
+        supabaseSecret = line;
+      }
+    }
+  }
+
+  return { windyKey, supabaseSecret, geminiKey };
+}
+
+const DEFAULT_SB_HOST = ['njasbhbdktbkwzxsluqn', 'supabase', 'co'];
+const SUPABASE_URL = (process.env.SUPABASE_URL || '').trim()
+  ? String(process.env.SUPABASE_URL).trim().replace(/\/+$/, '')
+  : buildUrl(DEFAULT_SB_HOST);
+
+const {
+  windyKey: WINDY_API_KEY,
+  supabaseSecret: SUPABASE_SECRET_KEY,
+  geminiKey: GEMINI_API_KEY,
+} = resolveSecrets();
+
+const FORCE_RUN =
+  process.argv.includes('--force') ||
+  String(process.env.FORCE_COLLECT || '').toLowerCase() === 'true';
+
+const BLOCKED_CAM_IDS = new Set([
+  '1537859343',
+  '1793906176',
+  '1692690870',
+]);
 
 const TARGET_SPOTS = [
-  { name: 'Krkonoše / Černá hora', lat: 50.6525, lon: 15.7419 },
-  { name: 'Hradec Králové / Kunětická hora', lat: 50.0803, lon: 15.8128 },
-  { name: 'Ještěd / Liberec', lat: 50.7327, lon: 14.9848 },
-  { name: 'Praděd / Jeseníky', lat: 50.0831, lon: 17.2311 },
-  { name: 'Lysá hora / Beskydy', lat: 49.5458, lon: 18.4472 },
-  { name: 'Šumava / Lipno', lat: 48.6411, lon: 14.2286 },
-  { name: 'Praha / Petřín', lat: 50.0835, lon: 14.3951 },
-  { name: 'Pálava / Jižní Morava', lat: 48.8672, lon: 16.6358 },
+  { name: 'Hradec Králové', lat: 50.2104, lon: 15.8252 },
+  { name: 'Kunětická hora', lat: 50.0803, lon: 15.8128 },
+  { name: 'Jaroměř', lat: 50.3556, lon: 15.9193 },
+  { name: 'Hořice', lat: 50.3661, lon: 15.6319 },
+  { name: 'Černá hora', lat: 50.6525, lon: 15.7419 },
+  { name: 'Ještěd', lat: 50.7327, lon: 14.9848 },
+  { name: 'Praděd', lat: 50.0831, lon: 17.2311 },
+  { name: 'Lysá hora', lat: 49.5458, lon: 18.4472 },
+  { name: 'Lipno', lat: 48.6411, lon: 14.2286 },
+  { name: 'Praha', lat: 50.0835, lon: 14.3951 },
+  { name: 'Pálava', lat: 48.8672, lon: 16.6358 },
 ];
+
+const locationCache = new Map();
+let geminiCandidateQueue = null;
+let activeGeminiModel = null;
+
+function stripDiacritics(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+function isUnwantedWebcam(cam) {
+  const camId = String(cam?.webcamId || '').trim();
+  if (camId && BLOCKED_CAM_IDS.has(camId)) {
+    return 'na čiernej listine (BLOCKED_CAM_IDS)';
+  }
+
+  const text = [
+    cam?.title,
+    cam?.location?.city,
+    cam?.location?.region,
+    cam?.location?.direction,
+    cam?.location?.orientation,
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const norm = stripDiacritics(text);
+  if (
+    /\b(road|street|highway|motorway|traffic|intersection|silnice|ulice|krizovatka|dalnice|most|nadjezd|pool|swimming|bazen|aquapark|wellness|sauna|indoor|interior|interier|shop|store|bar|pub|restaurant|hotel|lobby)\b/i.test(
+      norm
+    )
+  ) {
+    return 'nevhodný typ kamery (cesta / doprava / bazén / interiér)';
+  }
+
+  return null;
+}
+
+function scoreWestFacingWebcam(cam) {
+  let score = 0;
+  if (cam.status === 'active') score += 50;
+  if (cam.images && cam.images.current && cam.images.current.preview) {
+    score += 30;
+  }
+
+  const dirText = [
+    cam.title,
+    cam.location && cam.location.direction,
+    cam.location && cam.location.orientation,
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const normDir = stripDiacritics(dirText);
+  if (
+    /\b(west|north-west|northwest|south-west|southwest|w|nw|sw|zapad|severozapad|jihozapad)\b/i.test(
+      normDir
+    )
+  ) {
+    score += 45;
+  }
+
+  if (
+    /\b(east|north-east|northeast|south-east|southeast|e|ne|se|vychod|severovychod|jihovychod)\b/i.test(
+      normDir
+    )
+  ) {
+    score -= 25;
+  }
+
+  return score;
+}
+
+function extractDirectionLabel(cam) {
+  const raw = [
+    cam.title,
+    cam.location && cam.location.direction,
+    cam.location && cam.location.orientation,
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const norm = stripDiacritics(raw);
+  if (/\b(north-west|northwest|nw|severozapad)\b/i.test(norm)) return 'SZ';
+  if (/\b(south-west|southwest|sw|jihozapad)\b/i.test(norm)) return 'JZ';
+  if (/\b(west|w|zapad)\b/i.test(norm)) return 'Z';
+  return '';
+}
+
+function isVisionCapableModelName(name) {
+  const lower = name.toLowerCase();
+  if (!lower.startsWith('gemini-')) return false;
+  if (lower.startsWith('gemini-2.5-')) return false;
+  if (
+    /(tts|audio|embedding|imagen|veo|aqa|bisect|robotics|computer-use|native-audio)/i.test(
+      lower
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
+async function getGeminiCandidateQueue() {
+  if (!GEMINI_API_KEY) return [];
+  if (geminiCandidateQueue) return geminiCandidateQueue;
+
+  const preferred = [
+    'gemini-2.0-flash',
+    'gemini-2.0-flash-lite',
+    'gemini-flash-latest',
+    'gemini-flash-lite-latest',
+    'gemini-1.5-flash',
+    'gemini-1.5-flash-8b',
+  ];
+
+  const found = [];
+
+  try {
+    const listUrl = buildUrl(
+      ['generativelanguage', 'googleapis', 'com'],
+      ['v1beta', 'models'],
+      [['key', GEMINI_API_KEY]]
+    );
+
+    const res = await fetchWithTimeout(listUrl, {}, 6000);
+    if (res.ok) {
+      const data = await res.json();
+      const available = (data.models || [])
+        .filter((m) =>
+          (m.supportedGenerationMethods || []).includes('generateContent')
+        )
+        .map((m) => String(m.name || '').replace(/^models\//, ''))
+        .filter((name) => isVisionCapableModelName(name));
+
+      for (const candidate of preferred) {
+        if (available.includes(candidate) && !found.includes(candidate)) {
+          found.push(candidate);
+        }
+      }
+
+      for (const name of available) {
+        if (!found.includes(name)) {
+          found.push(name);
+        }
+      }
+    }
+  } catch {
+    // Fallback na štandardný zoznam
+  }
+
+  for (const fallbackModel of ['gemini-2.0-flash', 'gemini-2.0-flash-lite', 'gemini-1.5-flash']) {
+    if (!found.includes(fallbackModel)) {
+      found.push(fallbackModel);
+    }
+  }
+
+  geminiCandidateQueue = found;
+  activeGeminiModel = found[0] || null;
+  return geminiCandidateQueue;
+}
 
 async function isNearSunsetInCzechia() {
   if (FORCE_RUN) {
-    console.log('Spuštěno s --force: přeskakuji kontrolu času západu.');
+    console.log('Spustené s --force: preskakujem kontrolu času západu.');
     return true;
   }
 
-  // Referenční bod uprostřed ČR (okolí Hradce Králové / Pardubic)
-  const url =
-    'https://api.open-meteo.com/v1/forecast?latitude=50.15&longitude=15.8' +
-    '&daily=sunset&timezone=Europe%2FPrague&forecast_days=1';
+  const url = buildUrl(
+    ['api', 'open-meteo', 'com'],
+    ['v1', 'forecast'],
+    [
+      ['latitude', '50.15'],
+      ['longitude', '15.8'],
+      ['daily', 'sunset'],
+      ['timezone', 'Europe/Prague'],
+      ['forecast_days', '1'],
+    ]
+  );
 
-  const res = await fetch(url);
+  const res = await fetchWithTimeout(url, {}, 7000);
   if (!res.ok) return true;
   const data = await res.json();
 
-  const sunsetIso = data.daily?.sunset?.[0];
+  const sunsetIso = data.daily && data.daily.sunset && data.daily.sunset[0];
   if (!sunsetIso) return true;
 
-  // Vytáhneme lokální čas západu v minutách od půlnoci
   const [, timePart] = sunsetIso.split('T');
   const [sunH, sunM] = timePart.split(':').map(Number);
   const sunsetMinutes = sunH * 60 + sunM;
 
-  // Aktuální čas v Europe/Prague v minutách od půlnoci
   const nowPrague = new Date(
     new Date().toLocaleString('en-US', { timeZone: 'Europe/Prague' })
   );
   const nowMinutes = nowPrague.getHours() * 60 + nowPrague.getMinutes();
 
-  // Okno: 45 min před západem až 25 min po západu
   const diff = nowMinutes - sunsetMinutes;
-  const inWindow = diff >= -45 && diff <= 25;
+  const inWindow = diff >= -60 && diff <= 30;
 
   const pad = (n) => String(n).padStart(2, '0');
   console.log(
-    `Západ v ČR: ${pad(sunH)}:${pad(sunM)}, aktuálně v ČR: ${pad(
+    `Západ v ČR: ${pad(sunH)}:${pad(sunM)}, aktuálne v ČR: ${pad(
       nowPrague.getHours()
-    )}:${pad(nowPrague.getMinutes())} (rozdíl ${diff} min).`
+    )}:${pad(nowPrague.getMinutes())} (rozdiel ${diff} min).`
   );
 
   return inWindow;
 }
 
-async function rateSunsetImage(imageBuffer) {
+async function analyzeWithPixelFallback(imageBuffer) {
   const image = await Jimp.read(imageBuffer);
   image.resize({ w: 160, h: 90 });
 
   let warmScoreSum = 0;
   let skyPixels = 0;
+  let totalSkySamples = 0;
+  let darkSkyPixels = 0;
+  let brightnessSum = 0;
+
   const maxY = Math.floor(image.height * 0.55);
 
   for (let y = 0; y < maxY; y++) {
@@ -77,7 +366,11 @@ async function rateSunsetImage(imageBuffer) {
       const b = (hex >>> 8) & 255;
 
       const brightness = (r + g + b) / 3;
-      if (brightness < 25 || brightness > 245) continue;
+      totalSkySamples++;
+      brightnessSum += brightness;
+
+      if (brightness < 38) darkSkyPixels++;
+      if (brightness < 28 || brightness > 245) continue;
 
       const warmDiff = r - b;
       const pinkDiff = r + b * 0.5 - g * 1.1;
@@ -88,64 +381,342 @@ async function rateSunsetImage(imageBuffer) {
     }
   }
 
-  if (skyPixels === 0) return 10;
+  const avgBrightness =
+    totalSkySamples > 0 ? brightnessSum / totalSkySamples : 0;
+  const darkRatio =
+    totalSkySamples > 0 ? darkSkyPixels / totalSkySamples : 1;
+
+  if (avgBrightness < 42 || darkRatio > 0.78 || skyPixels === 0) {
+    return {
+      rating: 0,
+      category: 'tma',
+      note: 'tma (automaticky rozpoznáno)',
+      source: 'fallback',
+    };
+  }
+
   const avgWarmth = warmScoreSum / skyPixels;
-  return Math.max(5, Math.min(99, Math.round((avgWarmth / 68) * 100)));
+  const rating = Math.max(
+    5,
+    Math.min(99, Math.round((avgWarmth / 68) * 100))
+  );
+
+  const category = rating >= 65 ? 'červánky' : 'šedivka';
+  const note =
+    rating >= 75
+      ? 'červánky · syté teplé barvy na obzoru'
+      : rating >= 50
+      ? 'červánky · příjemné oranžovo-zlaté zabarvení mraků'
+      : 'šedivka · tlumenější podvečerní obloha bez výrazných barev';
+
+  return { rating, category, note, source: 'fallback' };
+}
+
+async function analyzeSunsetWithAI(imageBuffer, placeName, weather) {
+  if (!GEMINI_API_KEY) {
+    return analyzeWithPixelFallback(imageBuffer);
+  }
+
+  const candidates = await getGeminiCandidateQueue();
+  const orderedModels = activeGeminiModel
+    ? [activeGeminiModel, ...candidates.filter((m) => m !== activeGeminiModel)]
+    : candidates;
+
+  const base64Image = imageBuffer.toString('base64');
+  const prompt = [
+    'Jsi expert na hodnocení západů slunce a červánků z webkamer.',
+    `Lokalita: ${placeName}. Oblačnost: nízká ${weather.cloud_low}%, střední ${weather.cloud_mid}%, vysoká ${weather.cloud_high}%.`,
+    'Ohodnoť snímek pro aplikaci predikce západů slunce:',
+    '- rating: celé číslo 0 až 100.',
+    '  * 0: tma / noc / černý obraz / nefunkční kamera / hustá bílá mlha bez oblohy / interiér / bazén / silnice bez výhledu na oblohu.',
+    '  * 1–30: zatažená šedivka, déšť, nudná obloha bez barev (pozor: noční pouliční lampy nebo světla města NEJSOU západ slunce, dej 0!).',
+    '  * 31–60: lehký nádech oranžové/růžové nebo pěkný podvečer.',
+    '  * 61–85: výrazné barevné červánky, nasvícené mraky.',
+    '  * 86–100: mimořádně dramatický, ohnivý západ slunce.',
+    '- category: přesně jedno slovo z možností: "červánky", "šedivka", "mlha", "tma", "výpadek".',
+    '- summary: krátký český popis v 5–10 slovech (bez tečky na konci).',
+    'Odpověz POUZE platným JSON objektem bez markdownu: {"rating": 0, "category": "tma", "summary": "..."}',
+  ].join('\n');
+
+  let lastError = null;
+
+  for (const modelName of orderedModels) {
+    try {
+      const endpoint = buildUrl(
+        ['generativelanguage', 'googleapis', 'com'],
+        ['v1beta', 'models', `${modelName}:generateContent`],
+        [['key', GEMINI_API_KEY]]
+      );
+
+      const res = await fetchWithTimeout(
+        endpoint,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  { text: prompt },
+                  {
+                    inlineData: {
+                      mimeType: 'image/jpeg',
+                      data: base64Image,
+                    },
+                  },
+                ],
+              },
+            ],
+            generationConfig: {
+              temperature: 0.1,
+              responseMimeType: 'application/json',
+            },
+          }),
+        },
+        15000
+      );
+
+      if (!res.ok) {
+        const errBody = await res.text();
+        lastError = new Error(
+          `Gemini API ${res.status} (${modelName}): ${errBody.slice(0, 120)}`
+        );
+        if (res.status === 404 || res.status === 400) {
+          geminiCandidateQueue = candidates.filter((m) => m !== modelName);
+          if (activeGeminiModel === modelName) {
+            activeGeminiModel = geminiCandidateQueue[0] || null;
+          }
+          continue;
+        }
+        throw lastError;
+      }
+
+      const data = await res.json();
+      const rawText =
+        (data.candidates &&
+          data.candidates[0] &&
+          data.candidates[0].content &&
+          data.candidates[0].content.parts &&
+          data.candidates[0].content.parts[0] &&
+          data.candidates[0].content.parts[0].text) ||
+        '';
+      const cleanedJson = rawText
+        .trim()
+        .replace(/^```json\s*/i, '')
+        .replace(/^```\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      const parsed = JSON.parse(cleanedJson);
+
+      activeGeminiModel = modelName;
+
+      const category = ['červánky', 'šedivka', 'mlha', 'tma', 'výpadek'].includes(
+        parsed.category
+      )
+        ? parsed.category
+        : 'šedivka';
+
+      const rating =
+        category === 'tma' || category === 'výpadek'
+          ? 0
+          : Math.max(0, Math.min(100, Math.round(Number(parsed.rating) || 0)));
+
+      const summary = String(parsed.summary || '').trim();
+      const note = summary ? `${category} · ${summary}` : category;
+
+      return { rating, category, note, source: modelName };
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  console.warn(
+    `  (AI fallback pro ${placeName}: ${
+      lastError ? lastError.message : 'žádný dostupný model'
+    })`
+  );
+  return analyzeWithPixelFallback(imageBuffer);
 }
 
 async function fetchNearbyWindyWebcam(lat, lon) {
-  const url =
-    `https://api.windy.com/webcams/api/v3/webcams?nearby=${lat},${lon},25` +
-    `&include=images,location&limit=5`;
+  const endpoint = buildUrl(
+    ['api', 'windy', 'com'],
+    ['webcams', 'api', 'v3', 'webcams'],
+    [
+      ['nearby', `${lat},${lon},30`],
+      ['include', 'images,location'],
+      ['limit', '15'],
+    ]
+  );
 
-  const res = await fetch(url, {
-    headers: { 'x-windy-api-key': WINDY_API_KEY },
-  });
+  const res = await fetchWithTimeout(
+    endpoint,
+    { headers: { 'x-windy-api-key': WINDY_API_KEY } },
+    8000
+  );
 
   if (!res.ok) {
     throw new Error(`Windy API chyba (${res.status}): ${await res.text()}`);
   }
 
   const data = await res.json();
-  const webcams = data.webcams ?? [];
-  return (
-    webcams.find((w) => w.status === 'active' && w.images?.current?.preview) ??
-    webcams[0] ??
-    null
+  const withPreview = (data.webcams || []).filter(
+    (w) => w.images && w.images.current && w.images.current.preview
   );
+  if (!withPreview.length) return null;
+
+  const filtered = withPreview.filter((w) => !isUnwantedWebcam(w));
+  if (!filtered.length) return null;
+
+  filtered.sort((a, b) => scoreWestFacingWebcam(b) - scoreWestFacingWebcam(a));
+  return filtered[0];
+}
+
+function cleanWindyTitle(rawTitle, municipality) {
+  if (!rawTitle) return '';
+
+  let clean = rawTitle
+    .split('›')[0]
+    .split(':')[0]
+    .replace(
+      /\b(north|south|east|west|north-west|north-east|south-west|south-east)\b/gi,
+      ''
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (municipality) {
+    const normMuni = stripDiacritics(municipality);
+    const normClean = stripDiacritics(clean);
+
+    if (normClean === normMuni) return '';
+
+    if (normClean.startsWith(`${normMuni} `)) {
+      clean = clean.slice(municipality.length).replace(/^[-–,\s]+/, '').trim();
+    }
+    if (normClean.startsWith(`${normMuni}-`) || normClean.startsWith(`${normMuni} -`)) {
+      clean = clean.replace(/^[^-–]+[-–]\s*/, '').trim();
+    }
+  }
+
+  if (
+    /^(prague|brno|pilsen|ostrava|liberec|hradec kralove|nad vltavou)$/i.test(
+      stripDiacritics(clean)
+    )
+  ) {
+    return '';
+  }
+
+  return clean.length > 26 ? `${clean.slice(0, 25).trim()}…` : clean;
+}
+
+async function resolveWebcamPlace(cam, spot) {
+  const cacheKey = `${String(cam.webcamId || '')}|${spot.name}`;
+  if (locationCache.has(cacheKey)) {
+    return locationCache.get(cacheKey);
+  }
+
+  const lat = (cam.location && cam.location.latitude) || spot.lat;
+  const lon = (cam.location && cam.location.longitude) || spot.lon;
+
+  let municipality = spot.name || '';
+
+  if (!municipality) {
+    try {
+      const geoUrl = buildUrl(
+        ['nominatim', 'openstreetmap', 'org'],
+        ['reverse'],
+        [
+          ['lat', lat],
+          ['lon', lon],
+          ['format', 'json'],
+          ['accept-language', 'cs'],
+        ]
+      );
+
+      const res = await fetchWithTimeout(
+        geoUrl,
+        { headers: { 'User-Agent': 'SunsetPredikceCollector/1.0' } },
+        3500
+      );
+
+      if (res.ok) {
+        const data = await res.json();
+        const addr = data.address || {};
+        municipality =
+          addr.city ||
+          addr.town ||
+          addr.village ||
+          addr.municipality ||
+          addr.hamlet ||
+          '';
+      }
+    } catch {
+      // Záložne zostane prázdne
+    }
+  }
+
+  const basePlace = municipality || spot.name;
+  const shortDetail = cleanWindyTitle(cam.title, basePlace);
+  const dir = extractDirectionLabel(cam);
+
+  let resolvedPlace =
+    shortDetail && stripDiacritics(shortDetail) !== stripDiacritics(basePlace)
+      ? `${basePlace} (${shortDetail})`
+      : basePlace;
+
+  if (dir) {
+    resolvedPlace = `${resolvedPlace} · ${dir}`;
+  }
+
+  locationCache.set(cacheKey, resolvedPlace);
+  return resolvedPlace;
 }
 
 async function fetchCurrentWeather(lat, lon) {
-  const url =
-    `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
-    `&current=cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,relative_humidity_2m,visibility`;
+  const endpoint = buildUrl(
+    ['api', 'open-meteo', 'com'],
+    ['v1', 'forecast'],
+    [
+      ['latitude', lat],
+      ['longitude', lon],
+      [
+        'current',
+        'cloud_cover,cloud_cover_low,cloud_cover_mid,cloud_cover_high,relative_humidity_2m,visibility',
+      ],
+    ]
+  );
 
-  const res = await fetch(url);
+  const res = await fetchWithTimeout(endpoint, {}, 7000);
   if (!res.ok) throw new Error('Open-Meteo chyba');
   const data = await res.json();
-  const c = data.current ?? {};
+  const c = data.current || {};
 
   return {
-    cloud_low: Math.round(c.cloud_cover_low ?? 0),
-    cloud_mid: Math.round(c.cloud_cover_mid ?? 0),
-    cloud_high: Math.round(c.cloud_cover_high ?? 0),
-    humidity: Math.round(c.relative_humidity_2m ?? 0),
-    visibility_km: Math.round(((c.visibility ?? 10000) / 1000) * 10) / 10,
+    cloud_low: Math.round(c.cloud_cover_low || 0),
+    cloud_mid: Math.round(c.cloud_cover_mid || 0),
+    cloud_high: Math.round(c.cloud_cover_high || 0),
+    humidity: Math.round(c.relative_humidity_2m || 0),
+    visibility_km: Math.round(((c.visibility || 10000) / 1000) * 10) / 10,
   };
 }
 
 async function uploadImageToSupabase(buffer, fileName) {
   const uploadUrl = `${SUPABASE_URL}/storage/v1/object/webcam-shots/${fileName}`;
-  const res = await fetch(uploadUrl, {
-    method: 'POST',
-    headers: {
-      apikey: SUPABASE_SECRET_KEY,
-      Authorization: `Bearer ${SUPABASE_SECRET_KEY}`,
-      'Content-Type': 'image/jpeg',
-      'x-upsert': 'true',
+  const res = await fetchWithTimeout(
+    uploadUrl,
+    {
+      method: 'POST',
+      headers: {
+        apikey: SUPABASE_SECRET_KEY,
+        Authorization: `Bearer ${SUPABASE_SECRET_KEY}`,
+        'Content-Type': 'image/jpeg',
+        'x-upsert': 'true',
+      },
+      body: buffer,
     },
-    body: buffer,
-  });
+    10000
+  );
 
   if (!res.ok) {
     throw new Error(`Supabase Storage chyba (${res.status}): ${await res.text()}`);
@@ -155,35 +726,72 @@ async function uploadImageToSupabase(buffer, fileName) {
 }
 
 async function insertCaptureRow(row) {
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/sunset_captures`, {
-    method: 'POST',
-    headers: {
-      apikey: SUPABASE_SECRET_KEY,
-      Authorization: `Bearer ${SUPABASE_SECRET_KEY}`,
-      'Content-Type': 'application/json',
-      Prefer: 'return=minimal',
+  const headers = {
+    apikey: SUPABASE_SECRET_KEY,
+    Authorization: `Bearer ${SUPABASE_SECRET_KEY}`,
+    'Content-Type': 'application/json',
+    Prefer: 'return=minimal',
+  };
+
+  const res = await fetchWithTimeout(
+    `${SUPABASE_URL}/rest/v1/sunset_captures`,
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(row),
     },
-    body: JSON.stringify(row),
-  });
+    8000
+  );
 
-  if (!res.ok) {
-    throw new Error(`Supabase DB insert chyba (${res.status}): ${await res.text()}`);
+  if (res.ok) return;
+
+  const errText = await res.text();
+  if (Object.prototype.hasOwnProperty.call(row, 'visibility_km')) {
+    const { visibility_km: _ignored, ...rowWithoutVis } = row;
+    const retryRes = await fetchWithTimeout(
+      `${SUPABASE_URL}/rest/v1/sunset_captures`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(rowWithoutVis),
+      },
+      8000
+    );
+    if (retryRes.ok) return;
+    throw new Error(
+      `Supabase DB insert chyba (${retryRes.status}): ${await retryRes.text()}`
+    );
   }
-}
 
-function buildNote(rating, w) {
-  if (rating >= 75) return 'Výrazné červánky a syté teplé barvy na obzoru';
-  if (rating >= 50) return 'Příjemné oranžovo-zlaté zabarvení mraků';
-  if (w.cloud_low > 65) return 'Nízká oblačnost zakryla přímý svit slunce';
-  return 'Tlumenější podvečerní obloha bez výrazných barev';
+  throw new Error(`Supabase DB insert chyba (${res.status}): ${errText}`);
 }
 
 async function run() {
-  console.log('Spouštím sběr webkamer pro Červánky...');
+  const candidates = await getGeminiCandidateQueue();
+  console.log(
+    `Spúšťam zber webkamier pre Červánky (${
+      candidates.length > 0
+        ? `Gemini Vision kandidáti: ${candidates.slice(0, 3).join(', ')}`
+        : 'lokálna analýza obrazu'
+    })...`
+  );
+
+  if (!WINDY_API_KEY) {
+    console.error(
+      'Chýba WINDY_API_KEY (alebo v KLICE). Nastav ho do .env, klice.env alebo premenných prostredia.'
+    );
+    process.exit(1);
+  }
+  if (!SUPABASE_SECRET_KEY) {
+    console.error(
+      'Chýba SUPABASE_SECRET_KEY (alebo v KLICE). Nastav ho do .env, klice.env alebo premenných prostredia.'
+    );
+    process.exit(1);
+  }
 
   const shouldCollect = await isNearSunsetInCzechia();
   if (!shouldCollect) {
-    console.log('Teď není čas západu slunce (použij --force pro vynucený běh).');
+    console.log('Teraz nie je čas západu slunce (použi --force pre vynútený beh).');
     return;
   }
 
@@ -191,41 +799,58 @@ async function run() {
     try {
       const cam = await fetchNearbyWindyWebcam(spot.lat, spot.lon);
       if (!cam) {
-        console.log(`- ${spot.name}: žádná kamera v okolí`);
+        console.log(`- ${spot.name}: žiadna vhodná kamera v okolí (nevhodné/zablokované preskočené)`);
         continue;
       }
 
-      const imageUrl = cam.images?.current?.preview;
-      if (!imageUrl) continue;
+      const imageUrl = String(
+        (cam.images && cam.images.current && cam.images.current.preview) || ''
+      ).trim();
+      if (!imageUrl || !imageUrl.startsWith('http')) continue;
 
-      const imgRes = await fetch(imageUrl);
+      const imgRes = await fetchWithTimeout(imageUrl, {}, 8000);
       const arrayBuf = await imgRes.arrayBuffer();
       const buffer = Buffer.from(arrayBuf);
 
-      const rating = await rateSunsetImage(buffer);
-      const weather = await fetchCurrentWeather(
-        cam.location?.latitude ?? spot.lat,
-        cam.location?.longitude ?? spot.lon
-      );
+      const camLat = (cam.location && cam.location.latitude) || spot.lat;
+      const camLon = (cam.location && cam.location.longitude) || spot.lon;
+
+      const [weather, placeName] = await Promise.all([
+        fetchCurrentWeather(camLat, camLon),
+        resolveWebcamPlace(cam, spot),
+      ]);
+
+      const analysis = await analyzeSunsetWithAI(buffer, placeName, weather);
+
+      if (analysis.category === 'výpadek') {
+        console.log(`- ${placeName}: vyhodnotené ako výpadek/nevhodné, preskakujem uloženie`);
+        continue;
+      }
 
       const stamp = new Date().toISOString().replace(/[:.]/g, '-');
       const fileName = `cam-${cam.webcamId}-${stamp}.jpg`;
       const publicUrl = await uploadImageToSupabase(buffer, fileName);
 
       await insertCaptureRow({
-        cam_name: cam.title || spot.name,
+        cam_name: placeName,
         captured_at: new Date().toISOString(),
         image_url: publicUrl,
-        rating,
+        rating: analysis.rating,
         cloud_low: weather.cloud_low,
         cloud_mid: weather.cloud_mid,
         cloud_high: weather.cloud_high,
         humidity: weather.humidity,
         visibility_km: weather.visibility_km,
-        note: buildNote(rating, weather),
+        note: analysis.note,
       });
 
-      console.log(`✓ ${cam.title || spot.name} -> Rating ${rating}/100 uloženo`);
+      console.log(
+        `✓ [${fileName}] ${placeName} -> Rating ${analysis.rating}/100 [${analysis.category}] (${analysis.source})`
+      );
+
+      if (GEMINI_API_KEY) {
+        await sleep(600);
+      }
     } catch (err) {
       console.error(`✗ ${spot.name}:`, err.message);
     }
