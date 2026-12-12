@@ -860,13 +860,15 @@ async function run() {
         continue;
       }
 
-      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-      const fileName = `cam-${cam.webcamId}-${stamp}.jpg`;
+      const now = new Date();
+      const dateFolder = now.toISOString().slice(0, 10);
+      const timeStamp = now.toISOString().slice(11, 23).replace(/[:.]/g, '-');
+      const fileName = `${dateFolder}/cam-${cam.webcamId}/${timeStamp}Z.jpg`;
       const publicUrl = await uploadImageToSupabase(buffer, fileName);
 
       await insertCaptureRow({
         cam_name: placeName,
-        captured_at: new Date().toISOString(),
+        captured_at: now.toISOString(),
         image_url: publicUrl,
         rating: analysis.rating,
         cloud_low: weather.cloud_low,
