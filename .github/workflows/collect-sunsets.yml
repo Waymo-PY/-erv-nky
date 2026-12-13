@@ -2,8 +2,8 @@ name: Collect Sunset Webcams
 
 on:
   schedule:
-    # Každých 10 minut mezi 13:00 a 20:50 UTC (pokryje západ slunce v ČR v zimě i v létě)
-    - cron: '*/10 13-20 * * *'
+    # Vždy v :45 v hodinách 14–19 UTC (mimo celou hodinu, pokryje západ slunce v ČR v zimě i v létě)
+    - cron: '45 14,15,16,17,18,19 * * *'
   workflow_dispatch:
     inputs:
       force:
@@ -28,13 +28,9 @@ jobs:
         run: npm ci
 
       - name: Run sunset collector
-        env:
-          KLICE: ${{ secrets.KLICE }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          FORCE_COLLECT: ${{ inputs.force }}
         run: |
           if [ "${{ inputs.force }}" = "true" ]; then
-            node collect-sunsets.mjs --force
+            node collector.mjs --force
           else
-            node collect-sunsets.mjs
+            node collector.mjs
           fi
